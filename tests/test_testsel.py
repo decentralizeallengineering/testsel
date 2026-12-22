@@ -1,0 +1,111 @@
+"""Every test builds a real map of a small repository, changes it, and reads the selection."""
+import os
+import subprocess
+
+import pytest
+
+import testsel
+
+FILES = {
+    "pytest.ini": "[pytest]\npythonpath = .\n",
+    "README.md": "hello\n",
+    "app/__init__.py": "",
+    "app/limits.py": "TOP = 3\n",
+    "app/area.py": "from app.limits import TOP\n\n\ndef area(a, b):\n    return min(a * b, TOP)\n",
+    "app/greet.py": "def greet(n):\n    return 'hi ' + n\n",
+    "app/lonely.py": "def lonely():\n    return 1\n",
+    "tests/test_area.py": "from app.area import area\n\n\ndef test_area():\n    assert area(1, 2) == 2\n",
+    "tests/test_greet.py": "from app import greet\n\n\ndef test_greet():\n    assert greet.greet('a') == 'hi a'\n",
+}
+AREA, GREET = "tests/test_area.py::test_area", "tests/test_greet.py::test_greet"
+
+
+def git(d, *a):
+    subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+
+
+def write(d, f, text):
+    os.makedirs(os.path.dirname(d / f), exist_ok=True)
+    (d / f).write_text(text)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    for f, text in FILES.items():
+        write(tmp_path, f, text)
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    testsel.build(str(tmp_path), ["tests"], "main", 2, str(tmp_path / ".git/testsel/map.json"), [])
+    git(tmp_path, "checkout", "-qb", "change")
+    return tmp_path
+
+
+def pick(d, changes, **kw):
+    for f, text in changes.items():
+        git(d, "rm", "-q", f) if text is None else write(d, f, text)
+    git(d, "add", ".")
+    git(d, "commit", "-qm", "change")
+    return testsel.select(str(d), "main", "change", str(d / ".git/testsel/map.json"), **kw)
+
+
+def test_function_body_selects_the_tests_that_ran_it(repo):
+    assert pick(repo, {"app/greet.py": FILES["app/greet.py"].replace("hi ", "ho ")}) == ([GREET], "ok")
+
+
+def test_constant_reaches_tests_through_other_modules(repo):
+    assert pick(repo, {"app/limits.py": "TOP = 1\n"}) == ([AREA], "ok")
+
+
+def test_new_and_deleted_test_files(repo):
+    new = {"tests/test_new.py": "def test_n():\n    pass\n", "tests/test_greet.py": None, "app/greet.py": "def greet(n):\n    return n\n"}
+    assert pick(repo, new) == (["tests/test_new.py"], "ok")
+
+
+@pytest.mark.parametrize("change", [
+    {"tests/conftest.py": ""}, {"tests/helper.py": ""}, {"pytest.ini": "[pytest]\n"}, {"app/new.py": "x = 1\n"},
+    {"README.md": "changed\n"}, {"app/lonely.py": "def lonely():\n    return 2\n"},
+])
+def test_doubt_means_full(repo, change):
+    ids, why = pick(repo, change)
+    assert ids == [] and why.startswith("FULL")
+
+
+def test_ignore_and_always(repo):
+    assert pick(repo, {"README.md": "changed\n"}, ignore=r"\.md$", always="greet") == ([GREET], "ok")
+
+
+def test_full_without_a_map(repo, tmp_path):
+    assert testsel.select(str(repo), "main", "change", str(tmp_path / "none"))[1].startswith("FULL")
+
+
+def test_a_suite_that_cannot_start_writes_no_map(repo):
+    mp = repo / "other.json"
+    with pytest.raises(SystemExit):
+        testsel.build(str(repo), ["tests"], "main", 1, str(mp), ["--no-such-option"])
+    assert not mp.exists()
+
+
+def test_src_layout_without_any_path_setting(tmp_path):
+    write(tmp_path, "src/pkg/__init__.py", "def one():\n    return 1\n")
+    write(tmp_path, "tests/test_one.py", "import pkg\n\n\ndef test_one():\n    assert pkg.one() == 1\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    testsel.build(str(tmp_path), ["tests"], "main", 1, str(tmp_path / ".git/testsel/map.json"), [])
+    git(tmp_path, "checkout", "-qb", "change")
+    assert pick(tmp_path, {"src/pkg/__init__.py": "def one():\n    return 2\n"}) == (["tests/test_one.py::test_one"], "ok")
+
+
+def test_a_test_that_starts_a_process_runs_for_every_source_change(tmp_path):
+    write(tmp_path, "app.py", "def go():\n    print('out')\n\n\nif __name__ == '__main__':\n    go()\n")
+    write(tmp_path, "tests/test_cli.py", "import subprocess\nimport sys\n\n\ndef test_cli():\n"
+          "    assert subprocess.run([sys.executable, 'app.py'], capture_output=True).stdout\n\n\ndef test_other():\n    pass\n")
+    write(tmp_path, "tests/test_in.py", "import app\n\n\ndef test_in():\n    app.go()\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    testsel.build(str(tmp_path), ["tests"], "main", 1, str(tmp_path / ".git/testsel/map.json"), [])
+    git(tmp_path, "checkout", "-qb", "change")
+    ids, why = pick(tmp_path, {"app.py": "def go():\n    pass\n\n\nif __name__ == '__main__':\n    go()\n"})
+    assert (ids, why) == (["tests/test_cli.py::test_cli", "tests/test_in.py::test_in"], "ok")

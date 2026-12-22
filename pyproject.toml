@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "testsel"
+version = "0.1.0"
+description = "Run only the tests a change can break: a coverage map picks them, and any doubt means run everything"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+dependencies = ["coverage>=7", "pytest>=7"]
+
+[project.optional-dependencies]
+test = []
+
+[project.scripts]
+testsel = "testsel:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
