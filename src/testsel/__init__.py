@@ -117,8 +117,9 @@ def build(repo, tests, ref, workers, mp, args):
                     files[rel].update(c for cs in data.contexts_by_lineno(f).values() for c in cs if c)
         source = {f: sorted(v) for f, v in files.items() if not under(f, tests)}
         if not any(source.values()):
-            sys.exit("testsel: no test executed a source file of the copy, no map written. Is the package installed from another "
-                     "folder? The tests must import it from the repository's own `src` or top folder.")
+            sys.exit("testsel: no test executed a source file of the copy, no map written. Either the tests only start the program as "
+                     "another process, which coverage cannot follow, or they import a package installed from another folder "
+                     "instead of the repository's own `src` or top folder.")
         os.makedirs(os.path.dirname(mp), exist_ok=True)
         with open(mp + ".tmp", "w") as f:
             json.dump({"commit": sha, "test_folders": tests, "tests": seconds, "spawns": sorted(spawns), "files": source, "imports": imports_of(tree, py)}, f)
