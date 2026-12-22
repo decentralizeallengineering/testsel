@@ -1,10 +1,10 @@
+![137 faults planted in real repositories: 118 broke a test and all were caught, 0 failing tests missed](docs/result.png)
+
 # testsel
 
-Run only the tests a change can break. testsel runs your suite once with coverage, remembers which test executed which file, and then picks tests for a change. Any doubt means it says `FULL`: run everything.
+**Run only the tests a change can break.** testsel runs your suite once with coverage and remembers which test executed what. Any doubt means it says `FULL`: run everything.
 
-```
-pip install git+https://github.com/decentralizeallengineering/testsel
-```
+[![tests](https://github.com/decentralizeallengineering/testsel/actions/workflows/tests.yml/badge.svg)](https://github.com/decentralizeallengineering/testsel/actions) [![release](https://img.shields.io/github/v/release/decentralizeallengineering/testsel?color=1C2A4C)](https://github.com/decentralizeallengineering/testsel/releases) [![python](https://img.shields.io/badge/python-3.9%2B-1C2A4C)](https://github.com/decentralizeallengineering/testsel#readme) [![license](https://img.shields.io/badge/license-Apache--2.0-1C2A4C)](LICENSE)
 
 ## 30-second tour
 
