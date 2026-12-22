@@ -63,6 +63,6 @@ What can still slip through: a file read as data and hidden with `--ignore`, and
 
 ## See also
 
-[landbot](https://github.com/decentralizeallengineering/landbot) (local merge queue), [taskmine](https://github.com/decentralizeallengineering/taskmine) (benchmark tasks from git history).
+[landbot](https://github.com/decentralizeallengineering/landbot) (local merge queue), [taskmine](https://github.com/decentralizeallengineering/agent-evals/tree/main/taskmine) (benchmark tasks from git history).
 
 License: Apache-2.0.
