@@ -1,12 +1,12 @@
-![testsel](docs/banner.webp)
+![testsel](docs/banner.gif)
 
 # testsel
 
-**Run only the tests a change can break.** testsel runs your suite once with coverage and remembers which test executed what. Any doubt means it says `FULL`: run everything.
+Selects the pytest tests that a change can affect, from a coverage map. If it is not sure, it says `FULL` and you run everything.
 
-[![tests](https://img.shields.io/github/actions/workflow/status/decentralizeallengineering/testsel/tests.yml?label=tests&labelColor=000000)](https://github.com/decentralizeallengineering/testsel/actions) [![release](https://img.shields.io/github/v/release/decentralizeallengineering/testsel?color=f0dfae&labelColor=000000)](https://github.com/decentralizeallengineering/testsel/releases) [![python](https://img.shields.io/badge/python-3.9%2B-f0dfae?labelColor=000000)](https://github.com/decentralizeallengineering/testsel#readme) [![license](https://img.shields.io/badge/license-Apache--2.0-f0dfae?labelColor=000000)](LICENSE)
+The number in the picture: 137 faults were planted in five repositories. 118 broke at least one test. testsel selected every failing test.
 
-![137 faults planted in real repositories: 118 broke a test and all were caught, 0 failing tests missed](docs/result.png)
+Python 3.9+. Apache-2.0.
 
 ## 30-second tour
 
