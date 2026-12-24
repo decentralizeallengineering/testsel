@@ -109,3 +109,47 @@ def test_a_test_that_starts_a_process_runs_for_every_source_change(tmp_path):
     git(tmp_path, "checkout", "-qb", "change")
     ids, why = pick(tmp_path, {"app.py": "def go():\n    pass\n\n\nif __name__ == '__main__':\n    go()\n"})
     assert (ids, why) == (["tests/test_cli.py::test_cli", "tests/test_in.py::test_in"], "ok")
+
+
+def test_a_package_in_a_subfolder(tmp_path):
+    write(tmp_path, "one/src/pkg/__init__.py", "def one():\n    return 1\n")
+    write(tmp_path, "one/tests/test_one.py", "import pkg\n\n\ndef test_one():\n    assert pkg.one() == 1\n")
+    write(tmp_path, "two/mod.py", "X = 1\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    folder = tmp_path / "one"
+    testsel.build(str(folder), ["tests"], "main", 1, str(tmp_path / ".git/testsel/map.json"), [])
+    git(tmp_path, "checkout", "-qb", "change")
+
+    def picked():
+        return testsel.select(str(folder), "main", "change", str(tmp_path / ".git/testsel/map.json"))
+
+    write(tmp_path, "one/src/pkg/__init__.py", "def one():\n    return 2\n")
+    git(tmp_path, "commit", "-qam", "inside the folder")
+    assert picked() == (["tests/test_one.py::test_one"], "ok")
+    write(tmp_path, "two/mod.py", "X = 2\n")
+    git(tmp_path, "commit", "-qam", "outside the folder")
+    assert picked() == ([], "FULL: not in the map ../two/mod.py")
+
+
+def test_each_folder_has_its_own_map(tmp_path, monkeypatch, capsys):
+    for name in ("one", "two"):
+        write(tmp_path, f"{name}/{name}.py", "def f():\n    return 1\n")
+        write(tmp_path, f"{name}/tests/test_{name}.py", f"import {name}\n\n\ndef test_f():\n    assert {name}.f() == 1\n")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    for name in ("one", "two"):
+        monkeypatch.chdir(tmp_path / name)
+        testsel.main(["build", "--workers", "1"])
+    git(tmp_path, "checkout", "-qb", "change")
+    write(tmp_path, "one/one.py", "def f():\n    return 2\n")
+    git(tmp_path, "commit", "-qam", "change")
+    capsys.readouterr()
+    monkeypatch.chdir(tmp_path / "one")
+    testsel.main(["select"])
+    assert capsys.readouterr().out == "tests/test_one.py::test_f\n"
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="no test files in tests"):
+        testsel.main(["build"])

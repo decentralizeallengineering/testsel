@@ -13,6 +13,7 @@ Selected for the change base...head:
   - every test that matches --always.
 FULL when: no map, unknown map commit, no change, a changed file the map does not know, shared test files (conftest,
 fixtures, helpers), or build settings. The map lies outside the repository's history: .git/testsel/map.json.
+Run it in the folder where you run pytest. In a repository with several packages each folder has its own map.
 """
 import argparse
 import ast
@@ -79,10 +80,14 @@ def build(repo, tests, ref, workers, mp, args):
     try:
         tree = work + "/tree"
         os.mkdir(tree)
-        tar = subprocess.run(["git", "-C", repo, "archive", sha], capture_output=True, check=True).stdout
+        top, folder = git(repo, "rev-parse", "--show-toplevel").strip(), git(repo, "rev-parse", "--show-prefix").strip()
+        tar = subprocess.run(["git", "-C", top, "archive", sha], capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x", "-C", tree], input=tar, check=True)
+        tree = os.path.normpath(f"{tree}/{folder}")
         py = [os.path.relpath(os.path.join(d, f), tree) for d, _, fs in os.walk(tree) for f in fs if f.endswith(".py")]
         mine = [f for f in py if under(f, tests) and IS_TEST.search(f)]
+        if not mine:
+            sys.exit(f"testsel: no test files in {' '.join(tests)} at {ref}. Run testsel in the folder where you run pytest, or pass --tests.")
         shards = [[] for _ in range(workers)]
         for f in sorted(mine, key=lambda f: -os.path.getsize(f"{tree}/{f}")):
             min(shards, key=lambda s: sum(os.path.getsize(f"{tree}/{x}") for x in s)).append(f)
@@ -133,7 +138,7 @@ def only_bodies(repo, base, head, f):
     """True when every changed line of f, before and after, lies inside a function body."""
     fork = (git(repo, "merge-base", base, head) or "").strip()
     diff = git(repo, "diff", "-U0", fork, head, "--", f)
-    old, new = git(repo, "show", f"{fork}:{f}"), git(repo, "show", f"{head}:{f}")
+    old, new = git(repo, "show", f"{fork}:./{f}"), git(repo, "show", f"{head}:./{f}")
     if not fork or diff is None or old is None or new is None:
         return False
     for text, group in ((old, 1), (new, 3)):
@@ -163,13 +168,14 @@ def select(repo, base, head, mp, always="", shared=SHARED, ignore=""):
     diff = git(repo, "diff", "--no-renames", "--name-status", f"{base}...{head}")
     if not diff:
         return [], f"FULL: no change against {base}"
+    folder = git(repo, "rev-parse", "--show-prefix").strip() or "."
+    changed = [(state, os.path.relpath(f, folder)) for state, f in (line.split("\t", 1) for line in diff.splitlines())]
     ids = {t for t in m["tests"] if always and re.search(always, t)}
     importers = collections.defaultdict(set)
     for f, got in m["imports"].items():
         for g in got:
             importers[g].add(f)
-    for line in diff.splitlines():
-        state, f = line.split("\t", 1)
+    for state, f in changed:
         if re.search(shared, f):
             return [], f"FULL: shared file {f}"
         if ignore and re.search(ignore, f):
@@ -191,15 +197,15 @@ def select(repo, base, head, mp, always="", shared=SHARED, ignore=""):
                     todo.append(g)
             ids.update(t for t in m["tests"] if t.split("::")[0] in seen)
     whole = {i for i in ids if "::" not in i}
-    gone = {line.split("\t", 1)[1] for line in diff.splitlines() if line.startswith("D\t")}
+    gone = {f for state, f in changed if state == "D"}
     ids = {i for i in ids if i in whole or i.split("::")[0] not in whole | gone}
     return (sorted(ids), "ok") if ids else ([], "FULL: no test reaches this change")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="testsel", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--repo", default=".")
-    ap.add_argument("--map", help="map file (default: testsel/map.json in the repository's git folder)")
+    ap.add_argument("--repo", default=".", help="the folder where you run pytest")
+    ap.add_argument("--map", help="map file (default: in testsel/ in the repository's git folder)")
     sp = ap.add_subparsers(dest="cmd", required=True)
     b = sp.add_parser("build", help="run the suite once and write the map")
     b.add_argument("--tests", nargs="+", default=["tests"], help="test folders")
@@ -213,14 +219,14 @@ def main(argv=None):
     s.add_argument("--shared", default=SHARED, help="regular expression: files that mean FULL")
     s.add_argument("--ignore", default="", help=r"regular expression: files that cannot break a test, for example '\.md$'")
     a = ap.parse_args(argv)
-    top = (git(a.repo, "rev-parse", "--show-toplevel") or "").strip()
-    if not top:
+    folder = git(a.repo, "rev-parse", "--show-prefix")
+    if folder is None:
         sys.exit("testsel: not a git repository: " + a.repo)
-    mp = a.map or os.path.join(top, git(top, "rev-parse", "--git-common-dir").strip(), "testsel", "map.json")
+    mp = a.map or os.path.join(a.repo, git(a.repo, "rev-parse", "--git-common-dir").strip(), "testsel", folder.strip(), "map.json")
     if a.cmd == "build":
-        build(top, a.tests, a.ref, a.workers, mp, a.pytest_arg)
+        build(a.repo, a.tests, a.ref, a.workers, mp, a.pytest_arg)
         return 0
-    ids, why = select(top, a.base, a.head, mp, a.always, a.shared, a.ignore)
+    ids, why = select(a.repo, a.base, a.head, mp, a.always, a.shared, a.ignore)
     print("\n".join(ids) if why == "ok" else "FULL")
     print(f"{len(ids)} selected" if why == "ok" else why, file=sys.stderr)
     return 0
