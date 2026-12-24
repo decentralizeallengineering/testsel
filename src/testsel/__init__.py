@@ -186,6 +186,9 @@ def select(repo, base, head, mp, always="", shared=SHARED, ignore=""):
         return [], "FULL: no map, or one of an older version, run testsel build"
     if git(repo, "cat-file", "-e", m["commit"] + "^{commit}") is None:
         return [], "FULL: the map's commit is not in this repository"
+    for ref in (base, head):
+        if git(repo, "rev-parse", "--verify", "--quiet", ref + "^{commit}") is None:
+            return [], f"FULL: unknown ref {ref}"
     diff = git(repo, "diff", "--no-renames", "--name-status", f"{base}...{head}")
     if not diff:
         return [], f"FULL: no change against {base}"

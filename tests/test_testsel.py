@@ -1,4 +1,5 @@
 """Every test builds a real map of a small repository, changes it, and reads the selection."""
+import json
 import os
 import subprocess
 
@@ -47,6 +48,15 @@ def pick(d, changes, **kw):
     git(d, "add", ".")
     git(d, "commit", "-qm", "change")
     return testsel.select(str(d), "main", "change", str(d / ".git/testsel/map.json"), **kw)
+
+
+def test_unknown_ref_is_named(repo, tmp_path):
+    mp = tmp_path / "map.json"
+    head = testsel.git(str(repo), "rev-parse", "HEAD").strip()
+    mp.write_text(json.dumps({"commit": head, "at_import": {}, "tests": {}}))
+    assert testsel.select(str(repo), "nosuchbranch", "HEAD", str(mp)) == ([], "FULL: unknown ref nosuchbranch")
+    assert testsel.select(str(repo), "HEAD", "gone", str(mp)) == ([], "FULL: unknown ref gone")
+    assert testsel.select(str(repo), "HEAD", "HEAD", str(mp)) == ([], "FULL: no change against HEAD")
 
 
 def test_function_body_selects_the_tests_that_ran_it(repo):
