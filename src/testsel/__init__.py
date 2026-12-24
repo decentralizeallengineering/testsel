@@ -6,8 +6,9 @@
 Selected for the change base...head:
   - new and changed test files;
   - for a changed function body: every test that executed the file;
-  - for a change outside function bodies (constants, imports, signatures): also every test file that imports the file,
-    directly or through other modules, because such lines run at import and coverage ties them to no test;
+  - for a change outside function bodies (constants, imports, signatures, docstrings), or in a file with a function that
+    runs at import: also every test file that imports the file, directly or through other modules, because coverage ties
+    what happens at import to no test, or only to the first one;
   - for any change outside the test folders: every test that starts another process, because coverage does not see what runs
     there;
   - every test that matches --always.
@@ -72,6 +73,16 @@ def imports_of(tree, files):
     return out
 
 
+def bodies(text):
+    """The lines inside function bodies, without docstrings: a docstring is there from the import on."""
+    inside = set()
+    for n in ast.walk(ast.parse(text)):
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = n.body[0].end_lineno + 1 if ast.get_docstring(n, clean=False) is not None else n.body[0].lineno
+            inside.update(range(max(start, n.lineno + 1), n.end_lineno + 1))
+    return inside
+
+
 def build(repo, tests, ref, workers, mp, args):
     sha = (git(repo, "rev-parse", "--verify", ref + "^{commit}") or "").strip()
     if not sha:
@@ -106,7 +117,7 @@ def build(repo, tests, ref, workers, mp, args):
         with concurrent.futures.ThreadPoolExecutor(workers) as ex:
             runs = list(ex.map(run, range(len(shards))))
         import coverage
-        seconds, spawns, files = {}, set(), collections.defaultdict(set)
+        seconds, spawns, files, at_import = {}, set(), collections.defaultdict(set), set()
         for k, r in enumerate(runs):
             if r.returncode not in (0, 1) or not os.path.exists(f"{work}/out{k}"):    # 1 = some tests failed: still mapped
                 sys.exit(f"testsel: pytest did not finish (exit {r.returncode}), no map written\n{(r.stdout + r.stderr)[-2000:]}")
@@ -116,10 +127,21 @@ def build(repo, tests, ref, workers, mp, args):
             spawns.update(out["spawns"])
             data = coverage.CoverageData(f"{work}/cov{k}")
             data.read()
+            ran, importing = {}, {""}      # importing: "" is outside any test; a test that is the first to import a module joins it
             for f in data.measured_files():
                 rel = os.path.relpath(f, os.path.realpath(tree))
                 if not rel.startswith(".."):
-                    files[rel].update(c for cs in data.contexts_by_lineno(f).values() for c in cs if c)
+                    lines = data.contexts_by_lineno(f)
+                    files[rel].update(c for cs in lines.values() for c in cs if c)
+                    try:
+                        with open(f, encoding="utf-8") as fh:
+                            inside = bodies(fh.read())
+                    except (OSError, SyntaxError, ValueError):      # written and removed by a test, or not UTF-8
+                        continue
+                    ran[rel] = {c for n, cs in lines.items() if n in inside for c in cs}
+                    if not under(rel, tests):
+                        importing.update(c for n, cs in lines.items() if n not in inside for c in cs)
+            at_import.update(f for f, contexts in ran.items() if contexts & importing)
         source = {f: sorted(v) for f, v in files.items() if not under(f, tests)}
         if not any(source.values()):
             sys.exit("testsel: no test executed a source file of the copy, no map written. Either the tests only start the program as "
@@ -127,7 +149,8 @@ def build(repo, tests, ref, workers, mp, args):
                      "instead of the repository's own `src` or top folder.")
         os.makedirs(os.path.dirname(mp), exist_ok=True)
         with open(mp + ".tmp", "w") as f:
-            json.dump({"commit": sha, "test_folders": tests, "tests": seconds, "spawns": sorted(spawns), "files": source, "imports": imports_of(tree, py)}, f)
+            json.dump({"commit": sha, "test_folders": tests, "tests": seconds, "spawns": sorted(spawns), "files": source,
+                       "at_import": sorted(at_import), "imports": imports_of(tree, py)}, f)
         os.replace(mp + ".tmp", mp)
         print(f"map: {len(seconds)} tests, {len(source)} source files, commit {sha[:9]}")
     finally:
@@ -142,11 +165,8 @@ def only_bodies(repo, base, head, f):
     if not fork or diff is None or old is None or new is None:
         return False
     for text, group in ((old, 1), (new, 3)):
-        inside = set()
         try:
-            for n in ast.walk(ast.parse(text)):
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    inside.update(range(max(n.body[0].lineno, n.lineno + 1), n.end_lineno + 1))
+            inside = bodies(text)
         except (SyntaxError, ValueError):
             return False
         for m in re.finditer(r"^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@", diff, re.M):
@@ -161,8 +181,9 @@ def select(repo, base, head, mp, always="", shared=SHARED, ignore=""):
     try:
         with open(mp) as f:
             m = json.load(f)
-    except (OSError, ValueError):
-        return [], "FULL: no map, run testsel build"
+        at_import = m["at_import"]
+    except (OSError, ValueError, KeyError):
+        return [], "FULL: no map, or one of an older version, run testsel build"
     if git(repo, "cat-file", "-e", m["commit"] + "^{commit}") is None:
         return [], "FULL: the map's commit is not in this repository"
     diff = git(repo, "diff", "--no-renames", "--name-status", f"{base}...{head}")
@@ -189,7 +210,7 @@ def select(repo, base, head, mp, always="", shared=SHARED, ignore=""):
         if f not in m["files"]:
             return [], f"FULL: not in the map {f}"
         ids.update(m["files"][f], m["spawns"])
-        if not only_bodies(repo, base, head, f):
+        if f in at_import or not only_bodies(repo, base, head, f):
             seen, todo = {f}, [f]
             while todo:
                 for g in importers[todo.pop()] - seen:

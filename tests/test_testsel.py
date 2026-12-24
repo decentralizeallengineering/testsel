@@ -153,3 +153,29 @@ def test_each_folder_has_its_own_map(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit, match="no test files in tests"):
         testsel.main(["build"])
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_function_that_runs_at_import_reaches_every_importer(tmp_path, late):
+    write(tmp_path, "reg.py", "ALL = {}\n\n\ndef add(f):\n    ALL[f.__name__] = f\n    return f\n")
+    write(tmp_path, "ops.py", "from reg import ALL, add\n\n\n@add\ndef one():\n    return 1\n")
+    load = "def test_a():\n    import ops\n    assert ops.one() == 1\n\n\ndef test_b():\n    import ops\n    assert 'one' in ops.ALL\n"
+    write(tmp_path, "tests/test_ops.py", load if late else load.replace("    import ops\n", "").replace("def test_a", "import ops\n\n\ndef test_a"))
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "base")
+    testsel.build(str(tmp_path), ["tests"], "main", 1, str(tmp_path / ".git/testsel/map.json"), [])
+    git(tmp_path, "checkout", "-qb", "change")
+    change = {"reg.py": "ALL = {}\n\n\ndef add(f):\n    return f\n"}
+    assert pick(tmp_path, change) == (["tests/test_ops.py::test_a", "tests/test_ops.py::test_b"], "ok")
+
+
+def test_a_docstring_is_not_part_of_the_body(repo):
+    texts = {"app/greet.py": "def greet(n):\n    'Say hi.'\n    return 'hi ' + n\n"}
+    texts["tests/test_doc.py"] = "from app import greet\n\n\ndef test_doc():\n    assert greet.greet.__doc__ == 'Say hi.'\n"
+    pick(repo, texts)
+    mp = str(repo / ".git/testsel/map.json")
+    testsel.build(str(repo), ["tests"], "change", 1, mp, [])
+    write(repo, "app/greet.py", texts["app/greet.py"].replace("Say hi", "Say ho"))
+    git(repo, "commit", "-qam", "docstring")
+    assert testsel.select(str(repo), "change~1", "change", mp) == (["tests/test_doc.py::test_doc", GREET], "ok")
